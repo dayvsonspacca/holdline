@@ -15,6 +15,21 @@ Banks, fintechs and marketplaces ask customers for a phone number during sign-up
 - **Read/write mix**: about 10 verifications per ownership event.
 - **Retention**: ownership history is kept for 5 years after a holding ends. Verification audit records are kept for 2 years.
 
+## Benchmark tiers
+
+The Scale section describes production. The non-functional requirements and acceptance scenarios can be run at three tiers, so the system can be benchmarked at smaller numbers before it is run at full scale. Every tier uses the same targets: the latency limits, freshness, durability, privacy, access and retention rules don't change. Only the load, the dataset and how failures are injected change. A tier is passed when every NFR and scenario holds at that tier's numbers. A reported result names the tier it ran at.
+
+| | Tier 1 — Dev | Tier 2 — Bench | Tier 3 — Full scale |
+| --- | --- | --- | --- |
+| **Verification load** | 500/s | 3,000/s | 8,000/s |
+| **Ingestion burst**, with background verifications | 300 events/s for 5 minutes, with 200 verifications/s | 1,500 events/s for 30 minutes, with 1,000 verifications/s | 5,000 events/s for 30 minutes, with 2,000 verifications/s |
+| **Load run** | 5 minutes; kill at minute 2 | 15 minutes; kill at minute 7 | 15 minutes; kill at minute 7 |
+| **Power cuts during the ingestion burst** | 3 | 5 | 20 |
+| **Dataset loaded** | 300,000 person identifiers, 500,000 phone numbers, 2 million ownership events (under 1 GB) | 30 million person identifiers, 50 million phone numbers, 200 million ownership events (≈ 40 GB) | The Scale numbers (≈ 400 GB) |
+| **Power cut** | Kill every process of the system at once | Hard reset of the virtual machine(s) the system runs in, without a clean shutdown | Cut the power to every machine the system runs on |
+
+Tier 1 checks behavior, not durability: killing processes leaves the operating system's buffers intact, so NFR5 is only proven at Tier 2 or 3.
+
 ## Functional requirements
 
 **FR1 — Verify a pair.** A client submits a person identifier and a phone number and gets one verdict:
@@ -47,15 +62,15 @@ Events can arrive up to 30 days after they happened, in any order, and the same 
 
 ## Non-functional requirements
 
-**NFR1 — Latency.** At 8,000 verifications/s sustained for 15 minutes, measured at a client in the same region: single verification (FR1, FR2) p50 ≤ 10 ms and p99 ≤ 50 ms; batch of 1,000 pairs (FR6) p99 ≤ 2 s.
+**NFR1 — Latency.** At the tier's verification load sustained for the tier's load run (see Benchmark tiers; Tier 3 is 8,000 verifications/s for 15 minutes), measured at a client in the same region: single verification (FR1, FR2) p50 ≤ 10 ms and p99 ≤ 50 ms; batch of 1,000 pairs (FR6) p99 ≤ 2 s.
 
-**NFR2 — Ingestion throughput.** The system accepts 5,000 ownership events/s for 30 minutes while serving 2,000 verifications/s, and verification latency stays within NFR1 during that burst.
+**NFR2 — Ingestion throughput.** The system accepts the tier's ingestion burst while serving its background verifications (Tier 3: 5,000 ownership events/s for 30 minutes while serving 2,000 verifications/s), and verification latency stays within NFR1 during that burst.
 
 **NFR3 — Freshness.** An event (FR3) or retraction (FR5) acknowledged to a source is reflected in verdicts within 60 seconds at p99, and within 5 minutes at worst, including during the NFR2 burst.
 
 **NFR4 — Availability and failure.** At least 99.95% of verification requests per month succeed. Killing any single process makes no verification fail for more than 10 seconds. When ingestion is down entirely, verifications keep working with the data as of the outage, and ingestion catches up (NFR3) within 30 minutes of coming back.
 
-**NFR5 — Durability.** An event acknowledged to a source is never lost, even if power is cut immediately after the acknowledgment. A verdict is never returned to a client unless its audit record (FR8) survives a crash. Over 20 hard power cuts during the NFR2 load, zero acknowledged events and zero audit records of returned verdicts are lost.
+**NFR5 — Durability.** An event acknowledged to a source is never lost, even if power is cut immediately after the acknowledgment. A verdict is never returned to a client unless its audit record (FR8) survives a crash. Over the tier's number of power cuts during the NFR2 load, each injected the way the tier specifies (20 hard power cuts at Tier 3), zero acknowledged events and zero audit records of returned verdicts are lost.
 
 **NFR6 — Privacy and anti-enumeration.** No response ever contains another person's identifier, or any phone number other than the one asked. A client that checks more than 20 distinct person identifiers against the same phone number, or more than 20 distinct phone numbers against the same person identifier, within a rolling 24 hours, has further such checks rejected for the rest of that window, and the episode appears in an operator-visible abuse report within 5 minutes. Other clients are not affected.
 
@@ -65,7 +80,7 @@ Events can arrive up to 30 days after they happened, in any order, and the same 
 
 ## Out of scope
 
-- Connecting to real carriers or partners: a synthetic data source that sends events through FR3 is enough. Generating a realistic dataset at the Scale numbers is part of the work.
+- Connecting to real carriers or partners: a synthetic data source that sends events through FR3 is enough. Generating a realistic dataset at the chosen tier's numbers is part of the work.
 - Proving the person is who they claim (KYC, document checks) or that they have the phone in hand (SMS codes, calls).
 - Phone numbers from countries other than Brazil.
 - Any user interface, billing or invoicing.
@@ -89,8 +104,8 @@ Action: verify (A, N). Then S2 retracts its event, wait 60 seconds, and verify (
 Outcome: the first verdict is `INCONCLUSIVE` with 1 source supporting and 1 contradicting, and no mention of C. The second verdict is `CONFIRMED`. S1 trying to retract S2's event is rejected.
 
 **S4 — Load with a crash.**
-Setup: the full Scale dataset loaded.
-Action: run 8,000 verifications/s for 15 minutes while a source sends a 5,000 events/s burst; at minute 7, kill one process; afterward, cut the power on the whole system once and restart it.
+Setup: the tier's dataset loaded (see Benchmark tiers).
+Action: run the tier's verification load for the tier's load run while a source sends the tier's ingestion burst; at the tier's kill time, kill one process; afterward, cut the power to the whole system once, the way the tier specifies, and restart it.
 Outcome: outside a window of at most 10 seconds after the kill, no verification fails, and p99 latency is ≤ 50 ms over the run excluding that window. After the restart, every event that was acknowledged is reflected in verdicts, and every verdict a client received has its audit record.
 
 **S5 — Enumeration attempt.**
